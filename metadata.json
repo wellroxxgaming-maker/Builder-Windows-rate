@@ -1,0 +1,6 @@
+{
+  "name": "Well Roxx Creations",
+  "description": "Hybrid Linux Mint and Windows-style multi-window Android desktop with isolated parent storage, Chrome, YouTube, media editor, GPU/driver manager, keyboard & mouse HID support, and lightweight stream overlay.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
