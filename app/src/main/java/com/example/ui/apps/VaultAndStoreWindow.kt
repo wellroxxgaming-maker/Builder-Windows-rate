@@ -138,7 +138,11 @@ fun VaultAndStoreWindow(
                     ) {
                         Text("Parent Vault & Universal Game Hub", style = MaterialTheme.typography.titleSmall, color = Color.White)
                         Text(
-                            text = "${Formatter.formatShortFileSize(context, uiState.vaultUsedBytes)} / ${uiState.preferences.parentQuotaMb} MB",
+                            text = if (uiState.preferences.parentQuotaMb <= 0L) {
+                                "${Formatter.formatShortFileSize(context, uiState.vaultUsedBytes)} / Unlimited"
+                            } else {
+                                "${Formatter.formatShortFileSize(context, uiState.vaultUsedBytes)} / ${uiState.preferences.parentQuotaMb} MB"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MintEmerald
                         )

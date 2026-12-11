@@ -246,29 +246,46 @@ fun SettingsWindow(
             }
         }
 
-        // Parent Storage Quota
+        // Dynamic Bottle Storage Quota (Unlimited by default, optional custom MB cap)
         item {
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = CarbonPanel,
                 border = BorderStroke(1.dp, SlateBorder)
             ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Parent Storage Quota Cap", style = MaterialTheme.typography.titleSmall, color = Color.White)
-                        Text("${prefs.parentQuotaMb} MB", style = MaterialTheme.typography.labelMedium, color = MintEmerald)
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Bottle & Vault Storage Limit", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                        Text(
+                            if (prefs.parentQuotaMb <= 0L) "UNLIMITED (DYNAMIC)" else "${prefs.parentQuotaMb} MB",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MintEmerald
+                        )
                     }
                     Text(
-                        "Limits total size of APKs, Bottles, edits, streams, and files stored inside Well Roxx.",
+                        "Grows dynamically inside Well Roxx app storage as you import APKs, Bottles, edits, and streams.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Slider(
-                        value = prefs.parentQuotaMb.toFloat(),
-                        onValueChange = { viewModel.setParentQuotaMb(it.toLong()) },
-                        valueRange = 512f..16384f
+                    SettingToggleRow(
+                        title = "Unlimited Dynamic App Storage",
+                        subtitle = "Allow Well Roxx private Bottle storage to grow freely up to device free space",
+                        checked = prefs.parentQuotaMb <= 0L,
+                        onCheckedChange = { unlimited ->
+                            viewModel.setParentQuotaMb(if (unlimited) 0L else 8192L)
+                        }
                     )
+                    if (prefs.parentQuotaMb > 0L) {
+                        Slider(
+                            value = prefs.parentQuotaMb.toFloat().coerceIn(512f, 32768f),
+                            onValueChange = { viewModel.setParentQuotaMb(it.toLong()) },
+                            valueRange = 512f..32768f
+                        )
+                    }
                 }
             }
         }

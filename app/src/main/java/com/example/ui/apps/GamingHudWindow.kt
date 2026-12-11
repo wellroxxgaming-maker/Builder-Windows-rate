@@ -62,7 +62,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.bridge.HardwareShaderBridge
+import com.example.bridge.WellRoxxEngineBridge
 import com.example.data.local.GameProfileEntity
+import com.example.system.LiveGlslShaderPreview
 import com.example.system.MobileShaderPreset
 import com.example.ui.desktop.DesktopUiState
 import com.example.ui.desktop.DesktopViewModel
@@ -74,12 +77,14 @@ import com.example.ui.theme.MintEmerald
 import com.example.ui.theme.ObsidianBase
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.ThermalAmber
+import androidx.compose.ui.platform.LocalContext
 
 @Composable
 fun GamingHudWindow(
     uiState: DesktopUiState,
     viewModel: DesktopViewModel
 ) {
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val profiles = uiState.gameProfiles
     var selectedIdx by remember { mutableIntStateOf(0) }
@@ -104,6 +109,7 @@ fun GamingHudWindow(
     var showAddDialog by remember { mutableStateOf(false) }
 
     val adbEnabled = remember(uiState.telemetry) { viewModel.isWirelessOrAdbEnabled() }
+    val shizuku = uiState.shizukuStatus
     val activeShader = MobileShaderPreset.entries.firstOrNull { it.id == shaderId } ?: MobileShaderPreset.BLUE_HDR
 
     Column(
@@ -250,11 +256,30 @@ fun GamingHudWindow(
                                 .clickable {
                                     shaderId = preset.id
                                     viewModel.setActiveShaderId(preset.id)
+                                    val pkg = activeProfile?.packageName ?: "com.dts.freefireth"
+                                    viewModel.applyHardwareShaderAndTuning(
+                                        packageName = pkg,
+                                        shaderId = preset.id,
+                                        resolution = targetRes,
+                                        fps = targetFps,
+                                        performanceMode = uiState.preferences.enginePerformanceMode
+                                    )
                                 }
                                 .padding(horizontal = 9.dp, vertical = 5.dp)
                         )
                     }
                 }
+
+                // Direct Hardware OpenGL ES 2.0 Live Shader Surface Preview
+                LiveGlslShaderPreview(
+                    preset = activeShader,
+                    targetFps = targetFps,
+                    resolutionLabel = targetRes,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(74.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
@@ -267,7 +292,7 @@ fun GamingHudWindow(
                     }
                     if (activeProfile != null) {
                         Button(
-                            onClick = { viewModel.launchInstalledAppOrStore(activeProfile.packageName, activeProfile.gameName) },
+                            onClick = { viewModel.executeShizukuBottleLaunch(activeProfile.packageName, activeProfile.gameName) },
                             colors = ButtonDefaults.buttonColors(containerColor = MintEmerald, contentColor = ObsidianBase),
                             modifier = Modifier.weight(1f).testTag("launch_game_button")
                         ) {
@@ -381,26 +406,71 @@ fun GamingHudWindow(
             }
         }
 
-        // Xiaomi Security & Wireless Debugging Bridge Card
+        // Xiaomi Security Center Replacement, Shizuku & Companion App ADB Hook Bridge Card
         Surface(
             shape = RoundedCornerShape(10.dp),
             color = CarbonPanel,
-            border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.5f))
+            border = BorderStroke(1.dp, if (shizuku.isReadyForDirectExec) MintEmerald else ElectricCyan.copy(alpha = 0.5f))
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("System Security & Wireless ADB Bridge", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                    Text("Xiaomi Security Override & Shizuku Bridge", style = MaterialTheme.typography.titleSmall, color = Color.White)
                     Text(
-                        if (adbEnabled) "ADB ON" else "ADB OFF",
+                        when {
+                            shizuku.isReadyForDirectExec -> "SHIZUKU UID=${shizuku.serverUid}"
+                            shizuku.isBinderAlive -> "AUTH SHIZUKU"
+                            adbEnabled -> "ADB ON"
+                            else -> "ADB OFF"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (adbEnabled) GamingGreen else ThermalAmber
+                        color = if (shizuku.isReadyForDirectExec || adbEnabled) GamingGreen else ThermalAmber
                     )
                 }
                 Text(
-                    "Android isolates third-party apps from directly hooking MIUI Security Center without Wireless Debugging/ADB authorization. Open Wireless Debugging or Xiaomi Security below, or copy ADB resolution/game-mode commands.",
+                    "Connect Shizuku Manager or use exported Companion App IPC (`${context.packageName}.engine.bridge`) to replace MIUI/HyperOS Game Turbo with Well Roxx Gaming Engine and apply live Vulkan/OpenGL shader & FPS hooks.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Button(
+                        onClick = { viewModel.authorizeShizuku() },
+                        colors = ButtonDefaults.buttonColors(containerColor = MintEmerald, contentColor = Color.Black)
+                    ) {
+                        Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (shizuku.isReadyForDirectExec) "Shizuku Ready" else "Authorize Shizuku")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val pkg = activeProfile?.packageName ?: "com.dts.freefireth"
+                            viewModel.executeXiaomiSecurityOverride(pkg, includeDisableJoyose = false)
+                        }
+                    ) {
+                        Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Xiaomi Security Override")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val pkg = activeProfile?.packageName ?: "com.dts.freefireth"
+                            viewModel.applyHardwareShaderAndTuning(
+                                packageName = pkg,
+                                shaderId = shaderId,
+                                resolution = targetRes,
+                                fps = targetFps,
+                                performanceMode = uiState.preferences.enginePerformanceMode
+                            )
+                        }
+                    ) {
+                        Text("Push Shader Hook")
+                    }
+                    OutlinedButton(onClick = { viewModel.resetHardwareDisplayHooks() }) {
+                        Text("Reset Display")
+                    }
+                }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(
                         onClick = { viewModel.openWirelessDebuggingSettings() },
@@ -416,26 +486,52 @@ fun GamingHudWindow(
                     ) {
                         Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Xiaomi Security")
+                        Text("MIUI Security")
                     }
                 }
-                OutlinedButton(
-                    onClick = {
-                        val sizeArg = when (targetRes) {
-                            "320p" -> "568x320"
-                            "480p" -> "854x480"
-                            "540p" -> "960x540"
-                            "720p" -> "1280x720"
-                            else -> "1920x1080"
-                        }
-                        val pkg = activeProfile?.packageName ?: "com.dts.freefireth"
-                        val cmd = "adb shell wm size $sizeArg && adb shell cmd game mode performance $pkg"
-                        clipboard.setText(AnnotatedString(cmd))
-                        viewModel.showToast("Copied ADB Game Turbo command for $targetRes")
-                    },
-                    modifier = Modifier.fillMaxWidth()
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val pkg = activeProfile?.packageName ?: "com.dts.freefireth"
+                            val script = WellRoxxEngineBridge.buildXiaomiSecurityOverrideScript(
+                                wellRoxxPackage = context.packageName,
+                                targetGamePackage = pkg,
+                                shader = activeShader,
+                                resolution = targetRes,
+                                fps = targetFps,
+                                performanceMode = uiState.preferences.enginePerformanceMode,
+                                includeDisableMiuiSecurity = true
+                            )
+                            clipboard.setText(AnnotatedString(script))
+                            viewModel.showToast("Copied Full Xiaomi Override + Shader ADB Script")
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Copy Xiaomi Hook Script")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val contract = WellRoxxEngineBridge.buildCompanionContractSummary(context.packageName)
+                            clipboard.setText(AnnotatedString(contract))
+                            viewModel.showToast("Copied Companion App IPC Contract")
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Copy Companion IPC")
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = ObsidianBase,
+                    border = BorderStroke(1.dp, SlateBorder)
                 ) {
-                    Text("Copy ADB Command ($targetRes + Game Performance)")
+                    Text(
+                        text = shizuku.lastCommandLog,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MintEmerald,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth().padding(8.dp)
+                    )
                 }
             }
         }

@@ -1096,7 +1096,11 @@ private fun StartMenuPanel(
                 ) {
                     Text("Parent Vault Storage", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        "${Formatter.formatShortFileSize(context, uiState.vaultUsedBytes)} / ${uiState.preferences.parentQuotaMb} MB",
+                        if (uiState.preferences.parentQuotaMb <= 0L) {
+                            "${Formatter.formatShortFileSize(context, uiState.vaultUsedBytes)} / Unlimited"
+                        } else {
+                            "${Formatter.formatShortFileSize(context, uiState.vaultUsedBytes)} / ${uiState.preferences.parentQuotaMb} MB"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MintEmerald
                     )

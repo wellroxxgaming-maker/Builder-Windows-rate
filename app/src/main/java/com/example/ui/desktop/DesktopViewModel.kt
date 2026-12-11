@@ -11,6 +11,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.bridge.BridgeIncomingCommand
+import com.example.bridge.HardwareShaderBridge
+import com.example.bridge.ShizukuManagerBridge
+import com.example.bridge.ShizukuStatus
+import com.example.bridge.WellRoxxEngineBridge
 import com.example.data.local.AppDatabase
 import com.example.data.local.BottleInspection
 import com.example.data.local.DesktopPreferences
@@ -28,6 +33,7 @@ import com.example.system.ActiveDriverTuning
 import com.example.system.DriverConfigEngine
 import com.example.system.HardwareInspector
 import com.example.system.HardwareTelemetry
+import com.example.system.MobileShaderPreset
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -64,6 +70,7 @@ data class DesktopUiState(
     val streamSession: StreamSessionState = StreamSessionState(),
     val activeKeysPressed: Set<String> = emptySet(),
     val selectedBottleInspection: BottleInspection? = null,
+    val shizukuStatus: ShizukuStatus = ShizukuStatus(),
     val toast: DesktopBannerToast? = null
 )
 
@@ -74,6 +81,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     private val prefs = DesktopPreferences(application)
     val repository = WellRoxxRepository(db, storage, prefs)
     private val hardwareInspector = HardwareInspector(application)
+    val shizukuBridge = ShizukuManagerBridge(application)
 
     private val _windowState = MutableStateFlow(WindowManagerState())
     private val _telemetry = MutableStateFlow(HardwareTelemetry())
@@ -116,6 +124,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         _streamSession,
         _activeKeys,
         _selectedBottleInspection,
+        shizukuBridge.status,
         _toast
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -133,7 +142,8 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         val streamSess = values[11] as StreamSessionState
         val keys = values[12] as Set<String>
         val bottleInsp = values[13] as BottleInspection?
-        val banner = values[14] as DesktopBannerToast?
+        val shizuku = values[14] as ShizukuStatus
+        val banner = values[15] as DesktopBannerToast?
 
         DesktopUiState(
             openWindows = wm.openWindows,
@@ -157,6 +167,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
             streamSession = streamSess,
             activeKeysPressed = keys,
             selectedBottleInspection = bottleInsp,
+            shizukuStatus = shizuku,
             toast = banner
         )
     }.stateIn(
@@ -166,6 +177,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     )
 
     init {
+        shizukuBridge.registerListeners()
         viewModelScope.launch {
             repository.seedInitialDataIfEmpty()
             refreshCategorySizes()
@@ -174,6 +186,60 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         startFpsSampler()
         startStreamTimerLoop()
         observeCaptureService()
+        observeBridgeCommands()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        shizukuBridge.unregisterListeners()
+    }
+
+    private fun observeBridgeCommands() {
+        viewModelScope.launch {
+            WellRoxxEngineBridge.incomingCommands.collect { cmd ->
+                when (cmd) {
+                    is BridgeIncomingCommand.OpenGamingEngine -> {
+                        if (!cmd.shaderId.isNullOrBlank()) {
+                            repository.setActiveShaderId(cmd.shaderId)
+                        }
+                        if (!cmd.resolution.isNullOrBlank() || cmd.targetFps != null) {
+                            val cur = uiState.value.preferences
+                            repository.setEngineResolutionAndFps(
+                                cmd.resolution ?: cur.engineResolution,
+                                cmd.targetFps ?: cur.engineTargetFps
+                            )
+                        }
+                        if (!cmd.performanceMode.isNullOrBlank()) {
+                            repository.setEnginePerformanceMode(cmd.performanceMode)
+                        }
+                        openOrFocusApp(DesktopAppType.GAMING_HUD)
+                        val pkg = cmd.targetPackage
+                        if (!pkg.isNullOrBlank()) {
+                            applyHardwareShaderAndTuning(
+                                packageName = pkg,
+                                shaderId = cmd.shaderId ?: uiState.value.preferences.activeShaderId,
+                                resolution = cmd.resolution ?: uiState.value.preferences.engineResolution,
+                                fps = cmd.targetFps ?: uiState.value.preferences.engineTargetFps,
+                                performanceMode = cmd.performanceMode ?: uiState.value.preferences.enginePerformanceMode
+                            )
+                        }
+                    }
+                    is BridgeIncomingCommand.OpenPackageInstaller -> {
+                        if (!cmd.targetPackage.isNullOrBlank()) {
+                            inspectBottle(cmd.targetPackage)
+                        }
+                        openOrFocusApp(DesktopAppType.PACKAGE_INSTALLER)
+                    }
+                    is BridgeIncomingCommand.TriggerXiaomiHook -> {
+                        openOrFocusApp(DesktopAppType.GAMING_HUD)
+                        executeXiaomiSecurityOverride(
+                            targetPackage = cmd.targetPackage ?: "com.dts.freefireth",
+                            includeDisableJoyose = false
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun updateViewportSize(widthDp: Dp, heightDp: Dp) {
@@ -830,19 +896,179 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun authorizeShizuku() {
+        val msg = shizukuBridge.requestPermission()
+        showToast(msg)
+    }
+
+    fun refreshShizukuStatus() {
+        shizukuBridge.refreshState()
+        val s = shizukuBridge.status.value
+        showToast(
+            when {
+                s.isReadyForDirectExec -> "Shizuku Ready (UID=${s.serverUid}, v${s.serverVersion})"
+                s.isBinderAlive -> "Shizuku running — tap Authorize Shizuku"
+                s.isShizukuAppInstalled -> "Shizuku installed but stopped — start via Wireless Debugging"
+                else -> "Shizuku Manager not installed"
+            }
+        )
+    }
+
+    fun applyHardwareShaderAndTuning(
+        packageName: String,
+        shaderId: String,
+        resolution: String,
+        fps: Int,
+        performanceMode: String
+    ) {
+        viewModelScope.launch {
+            val shader = MobileShaderPreset.entries.firstOrNull { it.id == shaderId } ?: MobileShaderPreset.BLUE_HDR
+            repository.persistBottleGpuShader(packageName, shader, resolution, fps, performanceMode)
+            val hwCmd = HardwareShaderBridge.buildHardwareShaderHookCommand(
+                packageName = packageName,
+                shader = shader,
+                resolution = resolution,
+                fps = fps,
+                performanceMode = performanceMode
+            )
+            if (shizukuBridge.status.value.isReadyForDirectExec) {
+                shizukuBridge.executeShellCommand(hwCmd)
+                    .onSuccess {
+                        showToast("Applied ${shader.title} ($resolution@${fps}FPS) via Shizuku GPU/GameManager hook")
+                    }
+                    .onFailure { err ->
+                        showToast("Saved Bottle GPU config • Shizuku: ${err.message}", isError = true)
+                    }
+            } else {
+                showToast("Saved ${shader.title} ($resolution@${fps}FPS) to Bottle GPU hook • Authorize Shizuku to push live")
+            }
+        }
+    }
+
+    fun resetHardwareDisplayHooks() {
+        viewModelScope.launch {
+            val cmd = HardwareShaderBridge.buildResetDisplayCommand()
+            if (shizukuBridge.status.value.isReadyForDirectExec) {
+                shizukuBridge.executeShellCommand(cmd)
+                    .onSuccess { showToast("Reset display wm size & SurfaceFlinger shader via Shizuku") }
+                    .onFailure { showToast(it.message ?: "Reset failed", isError = true) }
+            } else {
+                showToast("Authorize Shizuku or run: $cmd")
+            }
+        }
+    }
+
+    fun executeXiaomiSecurityOverride(
+        targetPackage: String,
+        includeDisableJoyose: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val prefsState = uiState.value.preferences
+            val shader = MobileShaderPreset.entries.firstOrNull { it.id == prefsState.activeShaderId }
+                ?: MobileShaderPreset.BLUE_HDR
+            val script = WellRoxxEngineBridge.buildXiaomiSecurityOverrideScript(
+                wellRoxxPackage = getApplication<Application>().packageName,
+                targetGamePackage = targetPackage,
+                shader = shader,
+                resolution = prefsState.engineResolution,
+                fps = prefsState.engineTargetFps,
+                performanceMode = prefsState.enginePerformanceMode,
+                includeDisableMiuiSecurity = includeDisableJoyose
+            )
+            if (shizukuBridge.status.value.isReadyForDirectExec) {
+                val runnableLines = script.lines()
+                    .filter { it.isNotBlank() && !it.startsWith("#") && !it.startsWith("am start") }
+                    .joinToString(" ; ")
+                shizukuBridge.executeShellCommand(runnableLines)
+                    .onSuccess {
+                        showToast("Xiaomi Security handover applied via Shizuku — Well Roxx Gaming Engine active")
+                    }
+                    .onFailure { err ->
+                        showToast("Xiaomi handover error: ${err.message}", isError = true)
+                    }
+            } else {
+                showToast("Authorize Shizuku to run Xiaomi Security override live, or copy ADB Hook script")
+            }
+        }
+    }
+
+    fun executeShizukuBottleLaunch(packageName: String, displayName: String) {
+        viewModelScope.launch {
+            val prefsState = uiState.value.preferences
+            val shader = MobileShaderPreset.entries.firstOrNull { it.id == prefsState.activeShaderId }
+                ?: MobileShaderPreset.BLUE_HDR
+            repository.persistBottleGpuShader(
+                packageName = packageName,
+                shader = shader,
+                resolution = prefsState.engineResolution,
+                fps = prefsState.engineTargetFps,
+                performanceMode = prefsState.enginePerformanceMode
+            )
+
+            val bottleApk = repository.getBottleBaseApk(packageName)
+            val shizukuReady = shizukuBridge.status.value.isReadyForDirectExec
+
+            if (shizukuReady && bottleApk != null) {
+                val cmd = HardwareShaderBridge.buildShizukuBottleInstallAndLaunchCommand(
+                    apkAbsolutePath = bottleApk.absolutePath,
+                    packageName = packageName,
+                    shader = shader,
+                    resolution = prefsState.engineResolution,
+                    fps = prefsState.engineTargetFps,
+                    performanceMode = prefsState.enginePerformanceMode
+                )
+                showToast("Provisioning $displayName via Shizuku + Hardware Shader...")
+                shizukuBridge.executeShellCommand(cmd)
+                    .onSuccess {
+                        showToast("Launched $displayName with ${shader.title} (${prefsState.engineResolution}@${prefsState.engineTargetFps})")
+                    }
+                    .onFailure { err ->
+                        showToast("Shizuku launch failed: ${err.message}", isError = true)
+                    }
+                return@launch
+            }
+
+            if (isPackageInstalled(packageName)) {
+                if (shizukuReady) {
+                    val hwCmd = HardwareShaderBridge.buildHardwareShaderHookCommand(
+                        packageName = packageName,
+                        shader = shader,
+                        resolution = prefsState.engineResolution,
+                        fps = prefsState.engineTargetFps,
+                        performanceMode = prefsState.enginePerformanceMode
+                    )
+                    shizukuBridge.executeShellCommand(hwCmd)
+                }
+                val app = getApplication<Application>()
+                val launchIntent = app.packageManager.getLaunchIntentForPackage(packageName)
+                if (launchIntent != null) {
+                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    app.startActivity(launchIntent)
+                    showToast("Launching $displayName with ${shader.title}...")
+                    return@launch
+                }
+            }
+
+            // Never redirect to Web/Cloud or Play Store for a Bottle APK; open Bottle Inspector with Shizuku/ADB bridge
+            openBottleWorkspace(packageName, displayName)
+            showToast("Authorize Shizuku or run Wireless ADB bridge to execute $displayName container")
+        }
+    }
+
     fun openBottleOrLaunch(packageName: String, displayName: String) {
         val hasBottleApk = uiState.value.vaultItems.any { it.category == "APKS" && it.packageName == packageName }
         if (hasBottleApk) {
-            // Never install externally or jump to Play Store for an imported Bottle APK; open Bottle workspace inside Well Roxx
-            openBottleWorkspace(packageName, displayName)
+            if (shizukuBridge.status.value.isReadyForDirectExec || isPackageInstalled(packageName)) {
+                executeShizukuBottleLaunch(packageName, displayName)
+            } else {
+                openBottleWorkspace(packageName, displayName)
+            }
             return
         }
         val app = getApplication<Application>()
         val launchIntent = app.packageManager.getLaunchIntentForPackage(packageName)
         if (launchIntent != null) {
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            app.startActivity(launchIntent)
-            showToast("Launching $displayName...")
+            executeShizukuBottleLaunch(packageName, displayName)
         } else {
             openBottleWorkspace(packageName, displayName)
         }

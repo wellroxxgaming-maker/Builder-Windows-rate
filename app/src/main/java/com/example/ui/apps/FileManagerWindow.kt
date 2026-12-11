@@ -121,7 +121,11 @@ fun FileManagerWindow(
                     ) {
                         Text("Parent Vault Explorer", style = MaterialTheme.typography.titleSmall, color = Color.White)
                         Text(
-                            "${Formatter.formatShortFileSize(context, uiState.vaultUsedBytes)} / ${uiState.preferences.parentQuotaMb} MB",
+                            if (uiState.preferences.parentQuotaMb <= 0L) {
+                                "${Formatter.formatShortFileSize(context, uiState.vaultUsedBytes)} / Unlimited"
+                            } else {
+                                "${Formatter.formatShortFileSize(context, uiState.vaultUsedBytes)} / ${uiState.preferences.parentQuotaMb} MB"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MintEmerald
                         )

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,15 +25,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeveloperMode
 import androidx.compose.material.icons.filled.InstallMobile
-import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -42,7 +45,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +61,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.bridge.HardwareShaderBridge
+import com.example.bridge.WellRoxxEngineBridge
+import com.example.system.LiveGlslShaderPreview
+import com.example.system.MobileShaderPreset
 import com.example.ui.desktop.DesktopAppType
 import com.example.ui.desktop.DesktopUiState
 import com.example.ui.desktop.DesktopViewModel
@@ -68,6 +74,7 @@ import com.example.ui.theme.ObsidianBase
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.ThermalAmber
 import java.io.File
+import java.util.Locale
 
 @Composable
 fun PackageInstallerWindow(
@@ -84,13 +91,20 @@ fun PackageInstallerWindow(
     }
 
     var adbHostPort by remember { mutableStateOf("127.0.0.1:5555") }
-    var webBottleTargetName by remember { mutableStateOf<String?>(null) }
-    var webBottleUrlInput by remember { mutableStateOf("https://poki.com") }
 
     val apkVaultItems = uiState.vaultItems.filter { it.category == "APKS" }
     val adbEnabled = remember(uiState.telemetry) { viewModel.isWirelessOrAdbEnabled() }
     val wifiAdbEnabled = remember(uiState.telemetry) { viewModel.isWirelessAdbActive() }
+    val shizuku = uiState.shizukuStatus
     val activeInspection = uiState.selectedBottleInspection
+    val activeShader = MobileShaderPreset.entries.firstOrNull { it.id == uiState.preferences.activeShaderId }
+        ?: MobileShaderPreset.BLUE_HDR
+
+    val storageSummary = if (uiState.preferences.parentQuotaMb <= 0L) {
+        "${Formatter.formatShortFileSize(context, uiState.vaultUsedBytes)} used • Unlimited Dynamic (Device Free: ${String.format(Locale.US, "%.1f", uiState.telemetry.deviceFreeGb)} GB)"
+    } else {
+        "${Formatter.formatShortFileSize(context, uiState.vaultUsedBytes)} / ${uiState.preferences.parentQuotaMb} MB"
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -99,7 +113,7 @@ fun PackageInstallerWindow(
         contentPadding = PaddingValues(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Bottle Package Installer Header
+        // Bottle Package Installer Header (Local Storage Vault + Hardware Binding — Zero Web/Cloud Redirect)
         item {
             Surface(
                 shape = RoundedCornerShape(10.dp),
@@ -118,7 +132,7 @@ fun PackageInstallerWindow(
                             Column {
                                 Text("Well Roxx Bottle Package Installer", style = MaterialTheme.typography.titleSmall, color = Color.White)
                                 Text(
-                                    "Isolated inside THIS app's storage only • Never installs onto external phone apps",
+                                    "Local APK Container Vault • Shizuku / Wireless ADB Hardware Bridge",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MintEmerald
                                 )
@@ -138,7 +152,7 @@ fun PackageInstallerWindow(
                         Icon(Icons.Default.Lock, contentDescription = null, tint = MintEmerald, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            "Total App Vault + Bottles Used: ${Formatter.formatShortFileSize(context, uiState.vaultUsedBytes)} / ${uiState.preferences.parentQuotaMb} MB (Only this app's internal storage increases). Full native 3D Android APKs (.so engines) cannot execute directly inside an unprivileged app's RAM due to Android OS UID isolation; run HTML5/Cloud games inside Well Roxx or use Wireless ADB Work Profile for native binaries.",
+                            "Bottle Storage: $storageSummary. Imported APKs stay inside this app's private Bottle directory and launch via Shizuku / Wireless ADB with real GPU/Vulkan shader & GameManager hooks.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -147,60 +161,12 @@ fun PackageInstallerWindow(
             }
         }
 
-        // Active Inspected Bottle Card
-        if (activeInspection != null) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFF101912),
-                    border = BorderStroke(1.dp, MintEmerald)
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(
-                            "ACTIVE BOTTLE CONTAINER • ${activeInspection.packageName}",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MintEmerald
-                        )
-                        Text(
-                            "Private Path: ${activeInspection.relativeBottlePath} • Storage Inside App: ${Formatter.formatShortFileSize(context, activeInspection.bottleSizeBytes)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White
-                        )
-                        Text(
-                            "External Phone Install: OFF (Isolated inside Well Roxx) • DEX: ${activeInspection.dexCount} • ABIs: ${activeInspection.nativeAbis.ifEmpty { listOf("universal") }.joinToString(", ")}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    webBottleTargetName = activeInspection.packageName
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = MintEmerald, contentColor = Color.Black)
-                            ) {
-                                Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Run Web/Cloud Bottle In-App")
-                            }
-                            if (viewModel.isPackageInstalled(activeInspection.packageName)) {
-                                OutlinedButton(
-                                    onClick = { viewModel.launchInstalledAppOrStore(activeInspection.packageName, activeInspection.packageName) }
-                                ) {
-                                    Text("Launch Phone Copy")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Wireless Debugging & Android Hook Control Panel
+        // Official Shizuku SDK + Wireless ADB Privilege Bridge Card
         item {
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = CarbonPanel,
-                border = BorderStroke(1.dp, SlateBorder)
+                border = BorderStroke(1.dp, if (shizuku.isReadyForDirectExec) MintEmerald else SlateBorder)
             ) {
                 Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
@@ -208,55 +174,185 @@ fun PackageInstallerWindow(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Wireless Debugging (ADB) Hook Bridge", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                        Text("Shizuku & Wireless ADB Bridge", style = MaterialTheme.typography.titleSmall, color = Color.White)
                         Text(
                             text = when {
+                                shizuku.isReadyForDirectExec -> "SHIZUKU UID=${shizuku.serverUid} READY"
+                                shizuku.isBinderAlive -> "SHIZUKU RUNNING (AUTH NEEDED)"
                                 wifiAdbEnabled -> "WIFI ADB ON"
-                                adbEnabled -> "USB/ADB ON"
-                                else -> "ADB OFF"
+                                adbEnabled -> "ADB ON"
+                                else -> "SHIZUKU / ADB OFF"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (adbEnabled) MintEmerald else ThermalAmber
+                            color = if (shizuku.isReadyForDirectExec || adbEnabled) MintEmerald else ThermalAmber
                         )
                     }
-                    OutlinedTextField(
-                        value = adbHostPort,
-                        onValueChange = { adbHostPort = it },
-                        label = { Text("Wireless Debugging IP:Port") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Button(
+                            onClick = { viewModel.authorizeShizuku() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (shizuku.isReadyForDirectExec) Color.White else MintEmerald,
+                                contentColor = Color.Black
+                            ),
+                            modifier = Modifier.testTag("authorize_shizuku_button")
+                        ) {
+                            Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (shizuku.isReadyForDirectExec) "Shizuku Active" else "Authorize Shizuku")
+                        }
+                        OutlinedButton(onClick = { viewModel.refreshShizukuStatus() }) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Sync")
+                        }
                         OutlinedButton(onClick = { viewModel.openWirelessDebuggingSettings() }) {
                             Icon(Icons.Default.DeveloperMode, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Wireless Debugging")
                         }
-                        OutlinedButton(onClick = { viewModel.openXiaomiSecurityCenter() }) {
-                            Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Xiaomi Security")
-                        }
                         OutlinedButton(
                             onClick = {
-                                val res = when (uiState.preferences.engineResolution) {
-                                    "320p" -> "568x320"
-                                    "480p" -> "854x480"
-                                    "540p" -> "960x540"
-                                    "720p" -> "1280x720"
-                                    else -> "1920x1080"
-                                }
-                                val hookCmd = "adb connect $adbHostPort && adb shell wm size $res && adb shell cmd game mode performance com.dts.freefireth"
-                                clipboard.setText(AnnotatedString(hookCmd))
-                                viewModel.showToast("Copied Wireless ADB Hook Command")
+                                val pkg = activeInspection?.packageName ?: uiState.gameProfiles.firstOrNull()?.packageName ?: "com.dts.freefireth"
+                                viewModel.executeXiaomiSecurityOverride(pkg, includeDisableJoyose = false)
+                            }
+                        ) {
+                            Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Xiaomi Security Hook")
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = adbHostPort,
+                        onValueChange = { adbHostPort = it },
+                        label = { Text("Wireless ADB Host:Port (Fallback / Companion)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val targetPkg = activeInspection?.packageName ?: uiState.gameProfiles.firstOrNull()?.packageName ?: "com.dts.freefireth"
+                                val cmd = WellRoxxEngineBridge.buildWirelessAdbCompanionOneLiner(
+                                    adbHostPort = adbHostPort,
+                                    wellRoxxPackage = context.packageName,
+                                    targetGamePackage = targetPkg,
+                                    shader = activeShader,
+                                    resolution = uiState.preferences.engineResolution,
+                                    fps = uiState.preferences.engineTargetFps,
+                                    performanceMode = uiState.preferences.enginePerformanceMode
+                                )
+                                clipboard.setText(AnnotatedString(cmd))
+                                viewModel.showToast("Copied Full Wireless ADB + Xiaomi Override Command")
                             }
                         ) {
                             Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Copy Hook CMD")
+                            Text("Copy ADB Hook")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val contract = WellRoxxEngineBridge.buildCompanionContractSummary(context.packageName)
+                                clipboard.setText(AnnotatedString(contract))
+                                viewModel.showToast("Copied Companion App IPC & ContentProvider Contract")
+                            }
+                        ) {
+                            Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Companion Contract")
+                        }
+                        OutlinedButton(onClick = { viewModel.openXiaomiSecurityCenter() }) {
+                            Text("MIUI Security App")
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = ObsidianBase,
+                        border = BorderStroke(1.dp, SlateBorder)
+                    ) {
+                        Text(
+                            text = shizuku.lastCommandLog,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MintEmerald,
+                            maxLines = 4,
+                            modifier = Modifier.fillMaxWidth().padding(8.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Active Inspected Bottle Card + Direct Hardware GLSL Pipeline Surface
+        if (activeInspection != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF101912),
+                    border = BorderStroke(1.dp, MintEmerald)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "ACTIVE LOCAL BOTTLE • ${activeInspection.packageName}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MintEmerald
+                        )
+                        Text(
+                            "Path: ${activeInspection.relativeBottlePath} • Size: ${Formatter.formatShortFileSize(context, activeInspection.bottleSizeBytes)} • DEX: ${activeInspection.dexCount} • ABIs: ${activeInspection.nativeAbis.ifEmpty { listOf("universal") }.joinToString(", ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White
+                        )
+                        Text(
+                            "Hardware Pipeline: ${uiState.telemetry.gpuRenderer} • ${uiState.telemetry.vulkanLevel} • Shader: ${activeShader.title} (${uiState.preferences.engineResolution}@${uiState.preferences.engineTargetFps}FPS)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LiveGlslShaderPreview(
+                            preset = activeShader,
+                            targetFps = uiState.preferences.engineTargetFps,
+                            resolutionLabel = uiState.preferences.engineResolution,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(82.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    viewModel.executeShizukuBottleLaunch(activeInspection.packageName, activeInspection.packageName)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = MintEmerald, contentColor = Color.Black)
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Run Container (Shizuku / HW)")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.applyHardwareShaderAndTuning(
+                                        packageName = activeInspection.packageName,
+                                        shaderId = activeShader.id,
+                                        resolution = uiState.preferences.engineResolution,
+                                        fps = uiState.preferences.engineTargetFps,
+                                        performanceMode = uiState.preferences.enginePerformanceMode
+                                    )
+                                }
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Inject GPU Shader")
+                            }
                         }
                     }
                 }
@@ -265,7 +361,7 @@ fun PackageInstallerWindow(
 
         item {
             Text(
-                text = "BOTTLE CONTAINERS (${uiState.gameProfiles.size} Desktop Bottles • ${apkVaultItems.size} Private APKs)",
+                text = "LOCAL BOTTLE CONTAINERS (${uiState.gameProfiles.size} Registered • ${apkVaultItems.size} Private APKs)",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -300,13 +396,13 @@ fun PackageInstallerWindow(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(profile.gameName, style = MaterialTheme.typography.titleSmall, color = Color.White)
                             Text(
-                                "${profile.packageName} • ${profile.targetResolution}@${profile.targetFps}fps",
+                                "${profile.packageName} • ${profile.targetResolution}@${profile.targetFps}fps • ${profile.shaderId}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             if (matchingApk != null) {
                                 Text(
-                                    "IN-APP BOTTLE ONLY • ${Formatter.formatShortFileSize(context, matchingApk.sizeBytes)} • NOT ON PHONE",
+                                    "LOCAL BOTTLE • ${Formatter.formatShortFileSize(context, matchingApk.sizeBytes)} • v${matchingApk.versionName ?: "1.0"}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MintEmerald
                                 )
@@ -314,14 +410,11 @@ fun PackageInstallerWindow(
                         }
                         Button(
                             onClick = {
-                                if (matchingApk != null) {
-                                    viewModel.inspectBottle(profile.packageName)
-                                } else {
-                                    viewModel.openBottleOrLaunch(profile.packageName, profile.gameName)
-                                }
+                                viewModel.inspectBottle(profile.packageName)
+                                viewModel.executeShizukuBottleLaunch(profile.packageName, profile.gameName)
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (matchingApk != null || installedOnDevice) MintEmerald else Color.White,
+                                containerColor = if (shizuku.isReadyForDirectExec || installedOnDevice) MintEmerald else Color.White,
                                 contentColor = Color.Black
                             )
                         ) {
@@ -329,9 +422,9 @@ fun PackageInstallerWindow(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 when {
-                                    matchingApk != null -> "Inspect Bottle"
-                                    installedOnDevice -> "Play"
-                                    else -> "Open Bottle"
+                                    shizuku.isReadyForDirectExec && matchingApk != null -> "Shizuku Run"
+                                    installedOnDevice -> "Launch HW"
+                                    else -> "Inspect"
                                 }
                             )
                         }
@@ -343,26 +436,35 @@ fun PackageInstallerWindow(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Background Keep-Alive", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            Text("Keep-Alive", style = MaterialTheme.typography.labelSmall, color = Color.White)
                             Spacer(modifier = Modifier.width(6.dp))
                             Switch(
                                 checked = profile.keepAliveBackground,
                                 onCheckedChange = { viewModel.setGameKeepAlive(profile, it) }
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             OutlinedButton(
-                                onClick = { webBottleTargetName = profile.gameName }
+                                onClick = {
+                                    viewModel.applyHardwareShaderAndTuning(
+                                        packageName = profile.packageName,
+                                        shaderId = uiState.preferences.activeShaderId,
+                                        resolution = uiState.preferences.engineResolution,
+                                        fps = uiState.preferences.engineTargetFps,
+                                        performanceMode = uiState.preferences.enginePerformanceMode
+                                    )
+                                }
                             ) {
-                                Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text("Web Run")
+                                Text("Apply Shader")
                             }
                             if (matchingApk != null) {
                                 OutlinedButton(
                                     onClick = {
                                         viewModel.repository.createShareIntent(matchingApk)?.let {
-                                            context.startActivity(Intent.createChooser(it, "Optional Export APK"))
+                                            context.startActivity(Intent.createChooser(it, "Export Bottle APK"))
                                         }
                                     }
                                 ) {
@@ -373,9 +475,14 @@ fun PackageInstallerWindow(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    val cmd = "adb connect $adbHostPort && adb shell appops set ${profile.packageName} RUN_IN_BACKGROUND allow && adb shell cmd game mode performance ${profile.packageName}"
+                                    val bottleApk = viewModel.repository.getBottleBaseApk(profile.packageName)
+                                    val cmd = if (bottleApk != null) {
+                                        "adb connect $adbHostPort && adb shell \"${HardwareShaderBridge.buildWorkProfileContainerCommand(bottleApk.absolutePath, profile.packageName, activeShader, uiState.preferences.engineResolution, uiState.preferences.engineTargetFps, uiState.preferences.enginePerformanceMode)}\""
+                                    } else {
+                                        "adb connect $adbHostPort && adb shell \"${HardwareShaderBridge.buildHardwareShaderHookCommand(profile.packageName, activeShader, uiState.preferences.engineResolution, uiState.preferences.engineTargetFps, uiState.preferences.enginePerformanceMode)}\""
+                                    }
                                     clipboard.setText(AnnotatedString(cmd))
-                                    viewModel.showToast("Copied ADB Hook for ${profile.gameName}")
+                                    viewModel.showToast("Copied Shizuku / Wireless ADB Container Hook for ${profile.gameName}")
                                 }
                             ) {
                                 Text("ADB Hook")
@@ -391,42 +498,8 @@ fun PackageInstallerWindow(
                 onClick = { viewModel.openOrFocusApp(DesktopAppType.GAMING_HUD) },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Open Gaming Engine & Touch/Mouse Calibration")
+                Text("Open Gaming Engine & Hardware Shader Control")
             }
         }
-    }
-
-    webBottleTargetName?.let { target ->
-        AlertDialog(
-            onDismissRequest = { webBottleTargetName = null },
-            title = { Text("Run $target Inside App Bottle") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Enter a Web / Cloud Gaming / HTML5 URL to play $target completely inside an isolated Well Roxx Desktop window (zero external install).",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    OutlinedTextField(
-                        value = webBottleUrlInput,
-                        onValueChange = { webBottleUrlInput = it },
-                        label = { Text("Game / Cloud Play URL") },
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val url = webBottleUrlInput.trim().ifBlank { "https://poki.com" }
-                        viewModel.openOrFocusApp(DesktopAppType.WEB_APP, "$target (Bottle)", url)
-                        webBottleTargetName = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MintEmerald, contentColor = Color.Black)
-                ) { Text("Run Inside Bottle") }
-            },
-            dismissButton = {
-                TextButton(onClick = { webBottleTargetName = null }) { Text("Cancel") }
-            }
-        )
     }
 }

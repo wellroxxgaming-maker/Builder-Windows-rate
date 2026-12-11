@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.map
 private val Context.desktopDataStore: DataStore<Preferences> by preferencesDataStore(name = "wellroxx_desktop_prefs")
 
 data class DesktopPreferencesState(
-    val parentQuotaMb: Long = 8192L,
+    val parentQuotaMb: Long = 0L, // 0 = Unlimited dynamic growth inside app storage
     val useWindowsCyanAccent: Boolean = false,
     val showFpsInTray: Boolean = true,
     val showHidInTray: Boolean = true,
@@ -55,7 +55,7 @@ class DesktopPreferences(private val context: Context) {
 
     val state: Flow<DesktopPreferencesState> = context.desktopDataStore.data.map { prefs ->
         DesktopPreferencesState(
-            parentQuotaMb = prefs[Keys.PARENT_QUOTA_MB] ?: 8192L,
+            parentQuotaMb = prefs[Keys.PARENT_QUOTA_MB] ?: 0L,
             useWindowsCyanAccent = prefs[Keys.USE_WINDOWS_CYAN] ?: false,
             showFpsInTray = prefs[Keys.SHOW_FPS_TRAY] ?: true,
             showHidInTray = prefs[Keys.SHOW_HID_TRAY] ?: true,
@@ -75,7 +75,9 @@ class DesktopPreferences(private val context: Context) {
     }
 
     suspend fun setParentQuotaMb(quotaMb: Long) {
-        context.desktopDataStore.edit { it[Keys.PARENT_QUOTA_MB] = quotaMb.coerceIn(512L, 32768L) }
+        context.desktopDataStore.edit {
+            it[Keys.PARENT_QUOTA_MB] = if (quotaMb <= 0L) 0L else quotaMb.coerceIn(512L, 65536L)
+        }
     }
 
     suspend fun setUseWindowsCyanAccent(enabled: Boolean) {

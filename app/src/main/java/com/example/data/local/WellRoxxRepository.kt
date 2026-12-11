@@ -248,6 +248,26 @@ class WellRoxxRepository(
     suspend fun inspectBottle(packageName: String): BottleInspection? =
         storage.inspectBottle(packageName)
 
+    fun getBottleBaseApk(packageName: String): File? =
+        storage.getBottleBaseApk(packageName)
+
+    fun persistBottleGpuShader(
+        packageName: String,
+        shader: com.example.system.MobileShaderPreset,
+        resolution: String,
+        fps: Int,
+        performanceMode: String
+    ) {
+        com.example.bridge.HardwareShaderBridge.writeBottleGpuShaderFiles(
+            bottleDir = storage.bottleDirFor(packageName),
+            packageName = packageName,
+            shader = shader,
+            resolution = resolution,
+            fps = fps,
+            performanceMode = performanceMode
+        )
+    }
+
     suspend fun setGameKeepAlive(profile: GameProfileEntity, enabled: Boolean) = withContext(Dispatchers.IO) {
         db.gameProfileDao().updateKeepAlive(profile.id, enabled)
         storage.writeBottleConfig(

@@ -67,6 +67,11 @@ class VaultStorageManager(private val context: Context) {
         return File(bottlesRoot, safePkg).apply { mkdirs() }
     }
 
+    fun getBottleBaseApk(packageName: String): File? {
+        val apk = File(bottleDirFor(packageName), "base.apk")
+        return apk.takeIf { it.exists() }
+    }
+
     fun resolveFile(relativePath: String): File {
         return File(vaultRoot, relativePath)
     }
@@ -106,8 +111,8 @@ class VaultStorageManager(private val context: Context) {
             }
 
             val currentUsed = computeVaultUsedBytes()
-            if (reportedSize > 0 && currentUsed + reportedSize > quotaBytes) {
-                throw IllegalStateException("Parent Storage Quota exceeded. Increase quota or free space in File Manager.")
+            if (quotaBytes > 0L && reportedSize > 0 && currentUsed + reportedSize > quotaBytes) {
+                throw IllegalStateException("Parent Storage Quota exceeded. Switch to Unlimited or free space in File Manager.")
             }
 
             val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
@@ -128,7 +133,7 @@ class VaultStorageManager(private val context: Context) {
                         val read = input.read(buffer)
                         if (read <= 0) break
                         totalCopied += read
-                        if (currentUsed + totalCopied > quotaBytes) {
+                        if (quotaBytes > 0L && currentUsed + totalCopied > quotaBytes) {
                             destFile.delete()
                             throw IllegalStateException("Parent Storage Quota exceeded during import.")
                         }

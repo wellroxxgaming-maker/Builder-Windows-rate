@@ -3,12 +3,15 @@ package com.example
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import com.example.bridge.BridgeIncomingCommand
+import com.example.bridge.WellRoxxEngineBridge
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -44,12 +47,51 @@ import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.WellRoxxTheme
 
 class MainActivity : ComponentActivity() {
+
+    private fun dispatchCompanionIntent(incoming: Intent?) {
+        val safeIntent = incoming ?: return
+        val bridgeAction = safeIntent.getStringExtra("bridge_action") ?: safeIntent.action ?: return
+        val targetPkg = safeIntent.getStringExtra(WellRoxxEngineBridge.EXTRA_TARGET_PACKAGE)
+        val shaderId = safeIntent.getStringExtra(WellRoxxEngineBridge.EXTRA_SHADER_ID)
+        val resolution = safeIntent.getStringExtra(WellRoxxEngineBridge.EXTRA_RESOLUTION)
+        val fps = safeIntent.getIntExtra(WellRoxxEngineBridge.EXTRA_TARGET_FPS, 0).takeIf { it > 0 }
+        val perfMode = safeIntent.getStringExtra(WellRoxxEngineBridge.EXTRA_PERFORMANCE_MODE)
+
+        when (bridgeAction) {
+            WellRoxxEngineBridge.ACTION_OPEN_PACKAGE_INSTALLER -> {
+                WellRoxxEngineBridge.emitCommand(BridgeIncomingCommand.OpenPackageInstaller(targetPkg))
+            }
+            WellRoxxEngineBridge.ACTION_HOOK_XIAOMI_GAME_TURBO -> {
+                WellRoxxEngineBridge.emitCommand(BridgeIncomingCommand.TriggerXiaomiHook(targetPkg))
+            }
+            WellRoxxEngineBridge.ACTION_LAUNCH_GAME_ENGINE,
+            WellRoxxEngineBridge.ACTION_APPLY_SHADER_AND_TUNE -> {
+                WellRoxxEngineBridge.emitCommand(
+                    BridgeIncomingCommand.OpenGamingEngine(
+                        targetPackage = targetPkg,
+                        shaderId = shaderId,
+                        resolution = resolution,
+                        targetFps = fps,
+                        performanceMode = perfMode
+                    )
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchCompanionIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
+        dispatchCompanionIntent(intent)
         setContent {
             val viewModel: DesktopViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()

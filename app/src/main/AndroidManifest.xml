@@ -11,11 +11,19 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Official Shizuku API v23+ permission so Shizuku Manager discovers & authorizes Well Roxx -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+
     <uses-feature
         android:name="android.hardware.camera.any"
         android:required="false" />
 
     <queries>
+        <!-- Shizuku Manager & MIUI/HyperOS Security Center -->
+        <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="com.miui.securitycenter" />
+        <package android:name="com.xiaomi.joyose" />
+        <!-- Popular Games & Media Apps -->
         <package android:name="com.dts.freefireth" />
         <package android:name="com.dts.freefiremax" />
         <package android:name="com.pubg.imobile" />
@@ -24,13 +32,11 @@
         <package android:name="com.mobile.legends" />
         <package android:name="com.mojang.minecraftpe" />
         <package android:name="com.roblox.client" />
+        <package android:name="com.WandaSoftware.TruckersofEurope3" />
         <package android:name="com.google.android.youtube" />
         <package android:name="app.revanced.android.youtube" />
-        <package android:name="com.vanced.android.youtube" />
-        <package android:name="com.mgoogle.android.gms" />
         <package android:name="app.revanced.android.gms" />
         <package android:name="com.android.chrome" />
-        <package android:name="com.miui.securitycenter" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
@@ -53,6 +59,7 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode"
             android:exported="true"
             android:label="@string/app_name"
+            android:launchMode="singleTask"
             android:theme="@style/Theme.MyApplication"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -60,6 +67,37 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Exported Companion App & Xiaomi Game Turbo Replacement Hook Entry Activity -->
+        <activity
+            android:name=".bridge.EngineHookActivity"
+            android:exported="true"
+            android:label="Well Roxx Gaming Engine Hook"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="com.aistudio.wellroxx.action.LAUNCH_GAME_ENGINE" />
+                <action android:name="com.aistudio.wellroxx.action.APPLY_SHADER_AND_TUNE" />
+                <action android:name="com.aistudio.wellroxx.action.HOOK_XIAOMI_GAME_TURBO" />
+                <action android:name="com.aistudio.wellroxx.action.OPEN_PACKAGE_INSTALLER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Official Shizuku Provider so Shizuku Server can inject privileged Binder -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!-- Exported Cross-App Bridge ContentProvider for Companion App IPC & ADB content query -->
+        <provider
+            android:name=".bridge.WellRoxxEngineProvider"
+            android:authorities="${applicationId}.engine.bridge"
+            android:enabled="true"
+            android:exported="true" />
 
         <service
             android:name=".stream.StreamCaptureService"
